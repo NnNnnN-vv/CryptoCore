@@ -1,6 +1,6 @@
 # CryptoCore
 
-Консольный инструмент для шифрования и расшифрования файлов алгоритмом AES-128 в режимах ECB, CBC, CFB, OFB, CTR и GCM, хеши SHA-256 и SHA3-256, коды аутентификации HMAC и AES-CMAC.
+Консольный инструмент для шифрования и расшифрования файлов алгоритмом AES-128 в режимах ECB, CBC, CFB, OFB, CTR и GCM, хеши SHA-256 и SHA3-256, коды аутентификации HMAC и AES-CMAC, получение ключей из паролей (PBKDF2).
 
 ## Зависимости
 
@@ -16,11 +16,6 @@ cd 3semstr
 pip install .
 ```
 
-После этого в командной строке доступна команда `cryptocore`. Проверка:
-
-```bash
-cryptocore --help
-```
 
 ## Использование
 
@@ -178,6 +173,45 @@ cryptocore --algorithm aes --mode gcm --decrypt --key 00112233445566778899aabbcc
 - **GCM** (`src/modes/gcm.py`) — AES-CTR + тег `GHASH(AAD, C) ⊕ AES(J0)`, умножение в GF(2¹²⁸) по модулю `x^128 + x^7 + x^2 + x + 1` через таблицы. Тег проверяется до расшифрования.
 - **Encrypt-then-MAC** (`src/aead/etm.py`) — `C = CTR(K_e, P)`, `T = HMAC(K_m, C ∥ AAD)`, вывод `C ∥ T`; `K_e`, `K_m` выводятся из мастер-ключа.
 
+## Получение ключей: `derive`
+
+```
+cryptocore derive (--password PASSWORD | --password-file FILE) [--salt SALT] [--iterations COUNT] [--length LENGTH] [--output FILE]
+```
+
+| Аргумент | Значение |
+| :-- | :-- |
+| `--password` / `--password-file` | пароль или файл с паролем |
+| `--salt` | salt в hex, по умолчанию случайный (16 байт) |
+| `--iterations` | число итераций, по умолчанию 100000 |
+| `--length` | длина ключа в байтах, по умолчанию 32 |
+| `--algorithm` | `pbkdf2`  |
+| `--output` | сохранить ключ в файл  |
+
+Выводится ключ и salt в hex.
+
+```bash
+cryptocore derive --password 'MySecurePassword123!' --salt a1b2c3d4e5f601234567890123456789
+# ключ  a1b2c3d4e5f601234567890123456789
+
+cryptocore derive --password 'AnotherPassword' --iterations 500000 --length 16
+```
+
+- **Растяжение ключа** — из короткого пароля получается ключ нужной длины, а вычисление специально сделано медленным, чтобы перебор паролей был дорогим.
+- **Salt** — случайное значение, которое добавляется к паролю: одинаковые пароли дают разные ключи.
+- **Итерации** — сколько раз повторяется HMAC; больше итераций — медленнее перебор.
+
+**Иерархия ключей** (`src/kdf/hkdf.py`) — из одного мастер-ключа несколько разных ключей для разных целей:
+
+```python
+enc_key = derive_key(master, "encryption", 16)
+mac_key = derive_key(master, "authentication", 32)
+```
+
+> **Безопасность:** итераций не меньше 100000; salt случайный, не короче 16 байт и свой для каждого пароля. Salt не секретный, его хранят вместе с результатом.
+
+Время для ключа 32 байта: 10 000 итераций — 2,8 с, 100 000 — 26,8 с, 1 000 000 — 390,03 с.
+
 ## Проверка
 
 Команды ниже рассчитаны на bash (Linux, macOS, Git Bash в Windows).
@@ -246,7 +280,7 @@ printf '0\ndata/cryptocore.bin\n1\n0\n100\n1\n' | ./assess 1000000
 python -m unittest discover tests -v
 ```
 
-Проверяют шифрование (векторы NIST, OpenSSL), генератор ключей, хеши (векторы NIST, `sha256sum`, файл больше 1 ГБ) HMAC/CMAC (RFC 4231, NIST SP 800-38B, `--verify`) и AEAD (векторы GCM, подмена AAD, шифротекста и тега, Encrypt-then-MAC). Тесты с OpenSSL пропускаются, если его нет.
+Проверяют шифрование (векторы NIST, OpenSSL), генератор ключей, хеши (векторы NIST, `sha256sum`, файл больше 1 ГБ) HMAC/CMAC (RFC 4231, NIST SP 800-38B, `--verify`) AEAD (векторы GCM, подмена AAD, шифротекста и тега, Encrypt-then-MAC) и KDF (векторы PBKDF2, OpenSSL, длины 1–100, контексты `derive_key`, уникальность salt). Тесты с OpenSSL пропускаются, если его нет.
 
 ## Структура проекта
 
@@ -257,6 +291,7 @@ python -m unittest discover tests -v
 │   ├── file_io.py        # чтение и запись файлов как байтов, отделение IV
 │   ├── aead/             # etm.py: Encrypt-then-MAC
 │   ├── hash/             # sha256.py, sha3_256.py
+│   ├── kdf/              # pbkdf2.py, hkdf.py
 │   ├── mac/              # hmac.py, cmac.py
 │   └── modes/
 │       ├── ecb.py        # режим ECB и дополнение PKCS#7
@@ -266,6 +301,7 @@ python -m unittest discover tests -v
 │   ├── test_aead.py
 │   ├── test_cryptocore.py
 │   ├── test_hash.py
+│   ├── test_kdf.py
 │   └── test_mac.py
 ├── pyproject.toml        # сборка и зависимости
 └── README.md

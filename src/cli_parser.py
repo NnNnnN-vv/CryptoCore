@@ -2,7 +2,7 @@ import argparse  #
 import sys
 
 from . import hash as hash_algorithms
-from . import mac
+from . import kdf, mac
 from .aead import AuthenticationError
 from .csprng import RandomGenerationError, generate_random_bytes
 from .file_io import read_chunks, read_file, split_iv, write_file
@@ -213,10 +213,88 @@ def dgst_main(argv) -> int:
     return 0
 
 
+# значение --salt: hex-строка
+def hex_salt(value: str) -> bytes:
+    try:
+        result = bytes.fromhex(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("salt must be a hexadecimal string")
+    if len(value) != len(result) * 2:
+        raise argparse.ArgumentTypeError("salt must be a hexadecimal string without spaces")
+    return result
+
+
+# значение --iterations и --length: целое число не меньше 1
+def positive_int(value: str) -> int:
+    try:
+        result = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer")
+    if result < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return result
+
+
+# подкоманды derive
+def build_derive_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="cryptocore derive",
+                                     description="Получение ключа из пароля (PBKDF2-HMAC-SHA256)",
+                                     allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--password", help="password string")
+    source.add_argument("--password-file", metavar="FILE", help="read the password from FILE")
+    parser.add_argument("--salt", type=hex_salt, metavar="SALT",
+                        help="salt as hex (default: random 16 bytes)")
+    parser.add_argument("--iterations", type=positive_int, default=100000, metavar="COUNT",
+                        help="iteration count (default: 100000)")
+    parser.add_argument("--length", type=positive_int, default=32, metavar="LENGTH",
+                        help="key length in bytes (default: 32)")
+    parser.add_argument("--algorithm", choices=["pbkdf2"], default="pbkdf2", help="KDF: pbkdf2")
+    parser.add_argument("--output", metavar="FILE", help="write the raw key bytes to FILE")
+    return parser
+
+
+# cryptocore derive
+def derive_main(argv) -> int:
+    args = build_derive_parser().parse_args(argv)
+    if args.password is not None:
+        password = bytearray(args.password.encode("utf-8"))
+    else:
+        try:
+            with open(args.password_file, "rb") as f:
+                password = bytearray(f.read().rstrip(b"\r\n"))
+        except OSError as e:
+            print(f"cryptocore: error: cannot read password file '{args.password_file}': {e.strerror}",
+                  file=sys.stderr)
+            return 1
+    try:
+        salt = args.salt if args.salt is not None else kdf.generate_salt()
+        key = kdf.pbkdf2_hmac_sha256(password, salt, args.iterations, args.length)
+    except (ValueError, RandomGenerationError) as e:
+        print(f"cryptocore: error: {e}", file=sys.stderr)
+        return 1
+    finally:
+        # пароль больше не нужен, байты затираются
+        password[:] = bytes(len(password))
+    if args.output:
+        try:
+            write_file(args.output, key)
+        except OSError as e:
+            print(f"cryptocore: error: cannot write output file '{args.output}': {e.strerror}",
+                  file=sys.stderr)
+            return 1
+        print(f"[INFO] Salt: {salt.hex()}")
+    else:
+        print(f"{key.hex()}  {salt.hex()}")
+    return 0
+
+
 # запуск программы, код возврата: 0 - успех, 1 - ошибка
 def main(argv=None) -> int:
     if argv is None:
         argv = sys.argv[1:]
+    if argv and argv[0] == "derive":
+        return derive_main(argv[1:])
 
     if argv and argv[0] == "dgst":
         return dgst_main(argv[1:])

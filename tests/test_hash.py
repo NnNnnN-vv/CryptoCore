@@ -33,7 +33,9 @@ OPENSSL = shutil.which("openssl")
 
 # запуск python -m src.cli_parser с аргументами, stdin - байты для --input -
 def run_cli(*args, stdin=None, cwd=ROOT):
-    env = dict(os.environ, PYTHONPATH=ROOT)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        filter(None, (ROOT, os.environ.get("PYTHONPATH")))
+    ))
     return subprocess.run([sys.executable, "-m", "src.cli_parser", *args],
                           cwd=cwd, input=stdin, capture_output=True, env=env)
 
@@ -68,6 +70,9 @@ class TestSha3(unittest.TestCase):
         for data, expected in vectors.items():
             with self.subTest(len=len(data)):
                 self.assertEqual(SHA3_256().hash(data), expected)
+        edge = bytes(135)
+        self.assertEqual(SHA3_256.padding(len(edge)), b"\x86")
+        self.assertEqual(SHA3_256(edge).digest(), hashlib.sha3_256(edge).digest())
 
 class TestAvalanche(unittest.TestCase):
     """Изменение одного бита входа меняет около половины битов хеша"""
@@ -87,12 +92,10 @@ class TestAvalanche(unittest.TestCase):
 class TestDgstCli(unittest.TestCase):
     """Команда cryptocore dgst через командную строку"""
 
-    # временный каталог на каждый тест
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    # создание файла во временном каталоге, возвращает полный путь
     def write(self, name, data):
         path = os.path.join(self.dir, name)
         with open(path, "wb") as f:
@@ -213,18 +216,15 @@ class TestDgstCli(unittest.TestCase):
 class FastSha256:
     block_size = 64
 
-    # data - начальные данные
     def __init__(self, data=b""):
         self._h = hashlib.sha256(data)
 
     def update(self, data):
         self._h.update(data)
 
-    # хеш в байтах
     def digest(self):
         return self._h.digest()
 
-    # хеш как hex-строка
     def hexdigest(self):
         return self._h.hexdigest()
 

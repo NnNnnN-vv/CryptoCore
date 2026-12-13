@@ -1,3 +1,4 @@
+import hmac
 import os
 import shutil
 import subprocess
@@ -5,6 +6,7 @@ import sys
 import tempfile
 import tracemalloc
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -25,7 +27,6 @@ P = bytes.fromhex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318
 A = bytes.fromhex("feedfacedeadbeeffeedfacedeadbeefabaddad2")
 
 
-# запуск cryptocore отдельным процессом
 def run_cli(*args):
     return subprocess.run([sys.executable, "-m", "src.cli_parser", *args],
                           cwd=ROOT, capture_output=True)
@@ -85,6 +86,23 @@ class TestGcm(unittest.TestCase):
             with self.subTest(aad=aad):
                 with self.assertRaises(AuthenticationError):
                     GCM(KEY, g.nonce).decrypt(out, aad)
+        with self.assertRaises(AuthenticationError):
+            GCM(KEY).decrypt(b"short", b"correct_aad")
+
+    def test_message_size_limit(self):
+        context = GCM(KEY)
+        with self.assertRaises(ValueError):
+            GCM(KEY, b"")
+        with patch("src.modes.gcm.MAX_MESSAGE_SIZE", 1):
+            packet = context.encrypt(b"a")
+            self.assertEqual(GCM(KEY).decrypt(packet), b"a")
+            with patch.object(GCM, "_j0", side_effect=AssertionError("processed oversized input")):
+                with self.assertRaisesRegex(ValueError, "must not exceed"):
+                    context.seal(b"ab")
+                with self.assertRaisesRegex(ValueError, "must not exceed"):
+                    context.open(b"ab", bytes(16))
+                with self.assertRaisesRegex(ValueError, "must not exceed"):
+                    context.decrypt(packet + b"\x00")
 
     # изменён любой бит шифротекста или тега
     def test_tampered(self):
@@ -97,34 +115,43 @@ class TestGcm(unittest.TestCase):
     def test_unique_nonces(self):
         self.assertEqual(len({GCM(KEY).nonce for _ in range(1000)}), 1000)
 
-    # AAD кусками: 4 МБ, память не растёт, тег совпадает с pycryptodome
+    # AAD генерируется порциями. Весь поток превышает бюджет памяти теста.
     def test_large_aad(self):
-        chunks = [os.urandom(1 << 16) for _ in range(4)]
+        budget = 1 << 20
+        aad_mib = int(os.environ.get("CRYPTOCORE_AAD_TEST_MIB", "4"))
+        self.assertGreater(aad_mib, 1)
+        chunk_count = 16 * aad_mib
+
+        def chunks():
+            for index in range(chunk_count):
+                yield index.to_bytes(8, "big") * (1 << 13)
+
         nonce = os.urandom(12)
         ref = AES.new(KEY, AES.MODE_GCM, nonce=nonce)
-        for _ in range(16):
-            for chunk in chunks:
-                ref.update(chunk)
+        for chunk in chunks():
+            ref.update(chunk)
         _, expected = ref.encrypt_and_digest(b"data")
         tracemalloc.start()
         try:
-            _, tag = GCM(KEY, nonce).seal(b"data", (c for _ in range(16) for c in chunks))
+            _, tag = GCM(KEY, nonce).seal(b"data", chunks())
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
         self.assertEqual(tag, expected)
-        self.assertLess(peak, 1 << 20)
+        self.assertLess(peak, budget)
 
 
 class TestEncryptThenMac(unittest.TestCase):
 
-    # шифрование и расшифрование с тем же AAD
     def test_roundtrip(self):
         etm = EncryptThenMac(KEY)
         for size in (0, 1, 16, 100):
             for aad in (b"", b"header"):
                 data = os.urandom(size)
-                self.assertEqual(etm.decrypt(etm.encrypt(data, aad), aad), data)
+                packet = etm.encrypt(data, aad)
+                body, tag = packet[:-32], packet[-32:]
+                self.assertEqual(tag, hmac.digest(etm.k_m, body + aad, "sha256"))
+                self.assertEqual(etm.decrypt(packet, aad), data)
 
     # неверный AAD или другой ключ - AuthenticationError
     def test_wrong_aad(self):
@@ -146,30 +173,47 @@ class TestEncryptThenMac(unittest.TestCase):
 
 class TestGcmCli(unittest.TestCase):
 
-    # временный каталог на каждый тест
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    # полный путь к файлу во временном каталоге
     def path(self, name):
         return os.path.join(self.dir, name)
 
-    # создание файла, возвращает путь
     def write(self, name, data):
         with open(self.path(name), "wb") as f:
             f.write(data)
         return self.path(name)
 
-    # содержимое файла
     def read(self, name):
         with open(self.path(name), "rb") as f:
             return f.read()
 
-    # запуск cryptocore в режиме GCM
     def gcm(self, op, src, dst, *extra):
         return run_cli("--algorithm", "aes", "--mode", "gcm", op, "--key", KEY_HEX,
                        "--input", src, "--output", dst, *extra)
+
+    def test_roundtrip(self):
+        src = self.write("plain.txt", b"example\x00")
+        enc = self.path("encrypted.bin")
+        out = self.path("decrypted.txt")
+        for result in (self.gcm("--encrypt", src, enc, "--aad", "7631"),
+                       self.gcm("--decrypt", enc, out, "--aad", "7631")):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("decrypted.txt"), self.read("plain.txt"))
+        packet = self.read("encrypted.bin")
+        self.assertEqual(len(packet), 12 + len(self.read("plain.txt")) + 16)
+        nonce = packet[:12].hex()
+        for flag, value in (("--nonce", nonce), ("--iv", "00")):
+            with self.subTest(flag=flag):
+                result = self.gcm("--encrypt", src, enc, flag, value)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"not allowed with --encrypt", result.stderr)
+                self.assertEqual(self.read("encrypted.bin"), packet)
+        external = self.write("external.bin", packet[12:])
+        result = self.gcm("--decrypt", external, out, "--nonce", nonce, "--aad", "7631")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("decrypted.txt"), self.read("plain.txt"))
 
     # неверный AAD или изменённый файл
     def test_authentication_failure(self):
@@ -190,6 +234,10 @@ class TestGcmCli(unittest.TestCase):
                 self.assertIn(b"[ERROR] Authentication failed", r.stderr)
                 self.assertEqual(r.stdout, b"")
                 self.assertFalse(os.path.exists(out))
+        short = self.write("short.bin", bytes(12 + 15))
+        result = self.gcm("--decrypt", short, self.path("short.txt"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"too short to contain a 16-byte tag", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

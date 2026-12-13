@@ -1,4 +1,6 @@
-import argparse  #
+"""Командный интерфейс шифрования, хеширования и получения ключей."""
+
+import argparse
 import sys
 
 from . import hash as hash_algorithms
@@ -82,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--iv", "--nonce", dest="iv", type=hex_iv, metavar="IV",
                         help="IV as 32 hex characters, decryption only "
                              "(default: first 16 bytes of INPUT_FILE); for gcm the nonce, "
-                             "12 bytes by default")
+                             "default: first 12 bytes of INPUT_FILE")
     parser.add_argument("--aad", type=hex_aad, metavar="DATA",
                         help="associated data as hex, gcm only (default: empty)")
     parser.add_argument("--input", required=True, metavar="INPUT_FILE", help="input file path")
@@ -254,11 +256,29 @@ def build_derive_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def redact_password_argument(argv, start: int) -> None:
+    for index in range(start, len(argv)):
+        if argv[index] == "--password":
+            argv[index + 1] = "[redacted]"
+        elif argv[index].startswith("--password="):
+            argv[index] = "--password=[redacted]"
+
+
 # cryptocore derive
-def derive_main(argv) -> int:
-    args = build_derive_parser().parse_args(argv)
+def derive_main(argv=None) -> int:
+    args = build_derive_parser().parse_args(sys.argv[2:] if argv is None else argv)
     if args.password is not None:
-        password = bytearray(args.password.encode("utf-8"))
+        try:
+            password = bytearray(args.password, "utf-8")
+        finally:
+            args.password = None
+            if argv is None:
+                # Убираем ссылки на пароль из списка аргументов Python.
+                original_argv = getattr(sys, "orig_argv", [])
+                argument_count = len(sys.argv) - 2
+                if original_argv[-argument_count:] == sys.argv[2:]:
+                    redact_password_argument(original_argv, len(original_argv) - argument_count)
+                redact_password_argument(sys.argv, 2)
     else:
         try:
             with open(args.password_file, "rb") as f:
@@ -292,6 +312,8 @@ def derive_main(argv) -> int:
 # запуск программы, код возврата: 0 - успех, 1 - ошибка
 def main(argv=None) -> int:
     if argv is None:
+        if sys.argv[1:2] == ["derive"]:
+            return derive_main()
         argv = sys.argv[1:]
     if argv and argv[0] == "derive":
         return derive_main(argv[1:])
@@ -302,7 +324,7 @@ def main(argv=None) -> int:
     # при ошибке в аргументах
     args = parser.parse_args(argv)
     # проверки сочетаний аргументов
-    if args.iv is not None and args.encrypt and args.mode != "gcm":
+    if args.iv is not None and args.encrypt:
         parser.error("argument --iv: not allowed with --encrypt, "
                      "the IV is generated automatically")
     if args.iv is not None and args.mode == "ecb":
@@ -383,9 +405,7 @@ def main(argv=None) -> int:
 def gcm_crypt(args, data: bytes) -> list:
     aad = args.aad or b""
     if args.encrypt:
-        if args.iv is not None:
-            print("[WARNING] fixed nonce: never reuse a nonce with the same key", file=sys.stderr)
-        g = gcm.GCM(args.key, args.iv)
+        g = gcm.GCM(args.key)
         ciphertext, tag = g.seal(data, aad)
         return [g.nonce, ciphertext, tag]
     if args.iv is None:

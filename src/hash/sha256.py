@@ -1,3 +1,5 @@
+"""Потоковый SHA-256 по FIPS 180-4."""
+
 import struct
 
 BLOCK_SIZE = 64   # размер блока в байтах
@@ -72,7 +74,6 @@ class SHA256:
         # результат раундов прибавляется к старому состоянию
         self.h = [(x + y) & MASK for x, y in zip(self.h, (a, b, c, d, e, f, g, h))]
 
-    # добавление очередной части сообщения
     def update(self, data: bytes) -> None:
         self.length += len(data)
         data = self.buffer + data
@@ -82,7 +83,6 @@ class SHA256:
             self.process_block(data[i:i + BLOCK_SIZE])
         self.buffer = data[full:]
 
-    # итоговый хеш
     def digest(self) -> bytes:
         copy = SHA256()
         copy.h, copy.buffer, copy.length = list(self.h), self.buffer, self.length
@@ -91,11 +91,9 @@ class SHA256:
             copy.process_block(tail[i:i + BLOCK_SIZE])
         return b"".join(x.to_bytes(4, "big") for x in copy.h)
 
-    # итоговый хеш как hex-строка в нижнем регистре
     def hexdigest(self) -> str:
         return self.digest().hex()
 
-    # хеш данных целиком одним вызовом, как в примере из задания
     def hash(self, data: bytes) -> str:
         self.update(data)
         return self.hexdigest()

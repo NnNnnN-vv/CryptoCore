@@ -1,3 +1,5 @@
+"""Генерация случайных байтов через криптографический генератор ОС."""
+
 import os
 import sys
 
@@ -26,6 +28,11 @@ def generate_random_bytes(num_bytes: int) -> bytes:
 
 
 def write_random_file(path: str, total_size: int, chunk_size: int = 1 << 20) -> None:
+    """Записать случайные байты, проверив размеры до открытия файла."""
+    if total_size < 0:
+        raise ValueError("total_size must not be negative")
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
     with open(path, "wb") as f:
         written = 0
         while written < total_size:

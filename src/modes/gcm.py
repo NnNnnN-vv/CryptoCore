@@ -1,3 +1,5 @@
+"""AES-GCM с дополнительными аутентифицируемыми данными."""
+
 from Crypto.Cipher import AES
 
 from ..aead import AuthenticationError
@@ -7,8 +9,14 @@ from .ecb import BLOCK_SIZE, _check_key
 
 NONCE_SIZE = 12
 TAG_SIZE = 16
+MAX_MESSAGE_SIZE = ((1 << 32) - 2) * BLOCK_SIZE  # SP 800-38D, раздел 5.2.1
 R = 0xE1 << 120  # x^128 + x^7 + x^2 + x + 1 в битовом порядке GCM
 MASK128 = (1 << 128) - 1
+
+
+def _check_message_size(size: int) -> None:
+    if size > MAX_MESSAGE_SIZE:
+        raise ValueError(f"GCM message must not exceed {MAX_MESSAGE_SIZE} bytes")
 
 
 # умножение в GF(2^128) по биту, как в SP 800-38D
@@ -115,12 +123,14 @@ class GCM:
 
     # шифрование: шифротекст и тег
     def seal(self, plaintext: bytes, aad=b"") -> tuple:
+        _check_message_size(len(plaintext))
         j0 = self._j0()
         ciphertext = self._ctr(j0, plaintext)
         return ciphertext, self._tag(j0, aad, ciphertext)
 
     # тег проверяется до расшифрования, при несовпадении открытый текст не считается
     def open(self, ciphertext: bytes, tag: bytes, aad=b"") -> bytes:
+        _check_message_size(len(ciphertext))
         j0 = self._j0()
         if not constant_time_equal(self._tag(j0, aad, ciphertext), tag):
             raise AuthenticationError("Authentication failed: AAD mismatch or ciphertext tampered")
@@ -136,5 +146,6 @@ class GCM:
         n = len(self.nonce)
         if len(data) < n + TAG_SIZE:
             raise AuthenticationError("Authentication failed: data is too short")
+        _check_message_size(len(data) - n - TAG_SIZE)
         self.nonce = data[:n]
         return self.open(data[n:-TAG_SIZE], data[-TAG_SIZE:], aad)

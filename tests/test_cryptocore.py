@@ -34,9 +34,15 @@ def run_cli(*args):
 class TestEcb(unittest.TestCase):
 
     def test_nist_vector(self):
-        plaintext = bytes.fromhex("00112233445566778899aabbccddeeff")
-        expected = bytes.fromhex("69c4e0d86a7b0430d8cdb78070b4c55a")
-        self.assertEqual(ecb.encrypt(KEY, plaintext)[:16], expected)
+        # NIST SP 800-38A, F.1.1, первый блок AES-128-ECB.
+        key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
+        plaintext = bytes.fromhex("6bc1bee22e409f96e93d7e117393172a")
+        expected = bytes.fromhex("3ad77bb40d7a3660a89ecaf32466ef97")
+        ciphertext = ecb.encrypt(key, plaintext)
+        self.assertEqual(ciphertext[:16], expected)
+        self.assertEqual(ecb.decrypt(key, ciphertext), plaintext)
+        with self.assertRaises(ValueError):
+            ecb.decrypt(key, b"")
 
     # pad дописывает нужное число байт, unpad отбрасывает неверное дополнение
     def test_padding(self):
@@ -75,22 +81,18 @@ class TestIvModes(unittest.TestCase):
 class CliTestCase(unittest.TestCase):
     """Общие вспомогательные методы для тестов командной строки"""
 
-    # перед каждым тестом создаётся временный каталог, после теста он удаляется
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    # полный путь к файлу во временном каталоге
     def path(self, name):
         return os.path.join(self.dir, name)
 
-    # создание файла с заданными байтами, возвращает путь к нему
     def write(self, name, data):
         with open(self.path(name), "wb") as f:
             f.write(data)
         return self.path(name)
 
-    # содержимое файла в виде байтов
     def read(self, name):
         with open(self.path(name), "rb") as f:
             return f.read()
@@ -105,7 +107,6 @@ class CliTestCase(unittest.TestCase):
 class TestCli(CliTestCase):
     """Проверка программы целиком через командную строку, режим ECB"""
 
-    # зашифровать, расшифровать, сравнить с исходным файлом
     def test_roundtrip_text_and_binary(self):
         samples = {
             "text.txt": "Hello, CryptoCore!\r\nПривет, мир!\n".encode("utf-8"),  # текст

@@ -21,7 +21,9 @@ CMAC_KEY = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
 
 
 def run_cli(*args, cwd=ROOT):
-    env = dict(os.environ, PYTHONPATH=ROOT)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        filter(None, (ROOT, os.environ.get("PYTHONPATH")))
+    ))
     return subprocess.run([sys.executable, "-m", "src.cli_parser", *args],
                           cwd=cwd, capture_output=True, env=env)
 
@@ -70,12 +72,10 @@ class TestCmac(unittest.TestCase):
 class TestMacCli(unittest.TestCase):
     """Команда cryptocore dgst с --hmac, --cmac и --verify"""
 
-    # временный каталог на каждый тест
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
 
-    # создание файла во временном каталоге, возвращает полный путь
     def write(self, name, data):
         path = os.path.join(self.dir, name)
         with open(path, "wb") as f:
@@ -95,7 +95,6 @@ class TestMacCli(unittest.TestCase):
             r.stdout,
             f"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7 {path}\n".encode())
 
-    # пустой файл
     def test_empty_file(self):
         path = self.write("empty.txt", b"")
         r = run_cli(*self.hmac_args(path))
@@ -202,6 +201,12 @@ class TestMacCli(unittest.TestCase):
             "key without hmac": base + ["--algorithm", "sha256", "--key", KEY_HEX],
             "verify without hmac": base + ["--algorithm", "sha256", "--verify", path],
             "key not hex": base + ["--algorithm", "sha256", "--hmac", "--key", "zz"],
+            "key with spaces": base + ["--algorithm", "sha256", "--hmac", "--key", "00 11"],
+            "empty key": base + ["--algorithm", "sha256", "--hmac", "--key", ""],
+            "cmac with hash": base + ["--algorithm", "sha256", "--cmac", "--key", KEY_HEX],
+            "short cmac key": base + ["--cmac", "--key", "00"],
+            "verify and output": base + ["--algorithm", "sha256", "--hmac", "--key", KEY_HEX,
+                                         "--verify", path, "--output", path],
             "encryption argument": base + ["--algorithm", "sha256", "--hmac", "--key", KEY_HEX,
                                            "--mode", "cbc"],
         }
@@ -211,23 +216,30 @@ class TestMacCli(unittest.TestCase):
                 self.assertEqual(r.returncode, 2)
                 self.assertTrue(r.stderr.strip())
                 self.assertEqual(r.stdout, b"")
+        for expected, message in ((None, b"cannot read MAC file"),
+                                  (b"", b"is empty"),
+                                  (b"\xff", b"does not start with a hexadecimal value")):
+            with self.subTest(expected=expected):
+                tag = os.path.join(self.dir, "expected.mac")
+                if expected is not None:
+                    self.write("expected.mac", expected)
+                result = run_cli(*self.hmac_args(path), "--verify", tag)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
 
 
 class FastSha256:
     block_size = 64
 
-    # data - начальные данные
     def __init__(self, data=b""):
         self._h = hashlib.sha256(data)
 
     def update(self, data):
         self._h.update(data)
 
-    # хеш в байтах
     def digest(self):
         return self._h.digest()
 
-    # хеш как hex-строка
     def hexdigest(self):
         return self._h.hexdigest()
 

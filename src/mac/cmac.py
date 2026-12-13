@@ -1,3 +1,5 @@
+"""Код аутентификации AES-CMAC по NIST SP 800-38B."""
+
 from Crypto.Cipher import AES
 
 from ..modes.ecb import BLOCK_SIZE, _check_key
@@ -41,7 +43,6 @@ class CMAC:
             self._state = self._aes.encrypt(_xor(self._state, data[i:i + BLOCK_SIZE]))
         self._buffer = data[end:]
 
-    # итоговый MAC
     def digest(self) -> bytes:
         if len(self._buffer) == BLOCK_SIZE:
             last = _xor(self._buffer, self.k1)
@@ -50,11 +51,9 @@ class CMAC:
             last = _xor(padded, self.k2)
         return self._aes.encrypt(_xor(self._state, last))
 
-    # итоговый MAC как hex-строка в нижнем регистре
     def hexdigest(self) -> str:
         return self.digest().hex()
 
-    # MAC сообщения
     def compute(self, message: bytes) -> str:
         self.update(message)
         return self.hexdigest()

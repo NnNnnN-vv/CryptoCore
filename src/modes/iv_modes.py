@@ -1,3 +1,5 @@
+"""Режимы CBC, CFB-128, OFB и CTR с 16-байтовым IV."""
+
 from Crypto.Cipher import AES
 
 # общий генератор случайных байт проекта

@@ -1,15 +1,19 @@
 import hashlib
+import hmac
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from src.kdf import derive_key, generate_salt, pbkdf2_hmac_sha256
+from src.kdf.pbkdf2 import _derive_blocks
+from src.mac import HMAC
 
 OPENSSL = shutil.which("openssl")
 
@@ -21,7 +25,8 @@ def run_derive(*args):
 
 class TestPbkdf2(unittest.TestCase):
 
-    # ключи совпадают с известными ответами из RFC 6070 (для SHA-256) и RFC 7914
+    # Входы из RFC 6070 с эталонными результатами для SHA-256,
+    # а также вектор PBKDF2-HMAC-SHA256 из RFC 7914.
     def test_rfc_vectors(self):
         cases = [
             (b"password", b"salt", 1, 32,
@@ -40,10 +45,32 @@ class TestPbkdf2(unittest.TestCase):
             with self.subTest(password=password, iterations=iterations):
                 self.assertEqual(pbkdf2_hmac_sha256(password, salt, iterations, dklen).hex(), expected)
 
-    # при одинаковых параметрах ключ всегда один и тот же
+        # RFC 6070 проверяет общий цикл PBKDF2 с эталонной PRF HMAC-SHA1.
+        for iterations, expected in (
+            (1, "0c60c80f961f0e71f3a9b524af6012062fe037a6"),
+            (2, "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957"),
+            (4096, "4b007901b765489abead49d926f721d065a429c1"),
+        ):
+            with self.subTest(rfc6070_iterations=iterations):
+                def prf(data):
+                    return hmac.new(b"password", data, hashlib.sha1).digest()
+
+                self.assertEqual(_derive_blocks(prf, b"salt", iterations, 20, 20).hex(), expected)
+
     def test_deterministic(self):
         first = pbkdf2_hmac_sha256("MySecurePassword123!", b"\xa1\xb2", 1000, 32)
         self.assertEqual(pbkdf2_hmac_sha256("MySecurePassword123!", b"\xa1\xb2", 1000, 32), first)
+        for size in (8, 64, 65):
+            password = bytearray(b"p" * size)
+            for supplied in (password, memoryview(password)):
+                self.assertEqual(pbkdf2_hmac_sha256(supplied, b"salt", 2, 32),
+                                 hashlib.pbkdf2_hmac("sha256", password, b"salt", 2))
+            self.assertEqual(password, b"p" * size)
+            seeded = HMAC(password)
+            self.assertTrue(any(seeded.key))
+            with patch("src.kdf.pbkdf2.HMAC", return_value=seeded):
+                pbkdf2_hmac_sha256(password, b"salt", 2, 32)
+            self.assertEqual(seeded.key, bytes(seeded.block_size))
 
     # ключи длиной от 1 до 100 байт совпадают с hashlib
     def test_lengths(self):
@@ -51,6 +78,12 @@ class TestPbkdf2(unittest.TestCase):
             with self.subTest(dklen=dklen):
                 key = pbkdf2_hmac_sha256(b"password", b"salt", 2, dklen)
                 self.assertEqual(key, hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 2, dklen))
+
+    def test_invalid_parameters(self):
+        for iterations, length in ((0, 32), (1, 0), (1, (1 << 32) * 32)):
+            with self.subTest(iterations=iterations, length=length):
+                with self.assertRaises(ValueError):
+                    pbkdf2_hmac_sha256(b"password", b"salt", iterations, length)
 
     # ключ из cryptocore derive совпадает с ключом из openssl kdf
     @unittest.skipUnless(OPENSSL, "openssl not found in PATH")
@@ -79,10 +112,12 @@ class TestPbkdf2(unittest.TestCase):
 
 class TestDeriveKey(unittest.TestCase):
 
-    # derive_key при одинаковых данных даёт один и тот же ключ
     def test_deterministic(self):
         master = b"0" * 32
         self.assertEqual(derive_key(master, "encryption", 32), derive_key(master, "encryption", 32))
+        self.assertEqual(derive_key(master, "encryption"), derive_key(master, b"encryption"))
+        with self.assertRaises(ValueError):
+            derive_key(master, "encryption", 0)
 
     # разные context дают разные ключи, длина ключа может быть любой
     def test_context_separation(self):

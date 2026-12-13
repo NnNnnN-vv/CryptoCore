@@ -1,3 +1,5 @@
+"""Аутентифицированное шифрование AES-CTR и HMAC-SHA256."""
+
 from ..mac import HMAC, constant_time_equal
 from ..modes import iv_modes
 
@@ -15,16 +17,14 @@ def derive_keys(master_key: bytes) -> tuple:
 
 
 class EncryptThenMac:
-    # ключи K_e и K_m из ключа
     def __init__(self, master_key: bytes):
         self.k_e, self.k_m = derive_keys(master_key)
 
-    # T = HMAC(K_m, C || AAD || длина AAD), C = IV || шифротекст
+    # T = HMAC(K_m, C || AAD), C = IV || шифротекст
     def _tag(self, c: bytes, aad: bytes) -> bytes:
         h = HMAC(self.k_m)
         h.update(c)
         h.update(aad)
-        h.update(len(aad).to_bytes(8, "big"))
         return h.digest()
 
     # IV || C || T

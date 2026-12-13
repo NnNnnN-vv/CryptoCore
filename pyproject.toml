@@ -1,24 +1,32 @@
-# инструмент сборки
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools==75.3.2"]
 build-backend = "setuptools.build_meta"
 
-# сведения о пакете
 [project]
 name = "cryptocore"
-version = "0.7.0"
+version = "0.8.0"
 description = "Шифрование файлов AES-128 (ECB, CBC, CFB, OFB, CTR, GCM), хеши SHA-256, SHA3-256, HMAC, AES-CMAC AEAD (GCM, Encrypt-then-MAC) и PBKDF2"
 readme = "README.md"
 requires-python = ">=3.8"
 
-# внешние библиотеки
-dependencies = ["pycryptodome>=3.15"]
+dependencies = ["pycryptodome==3.23.0"]
+
+[project.optional-dependencies]
+test = ["coverage==7.6.12", "tomli==2.2.1; python_version < '3.11'"]
 
 
 [project.scripts]
 cryptocore = "cryptocore.cli_parser:main"
 
-#пакеты входят в установку
+[tool.coverage.run]
+branch = true
+parallel = true
+source = ["src"]
+
+[tool.coverage.report]
+fail_under = 91
+show_missing = true
+
 [tool.setuptools]
 packages = ["cryptocore", "cryptocore.modes", "cryptocore.hash", "cryptocore.mac", "cryptocore.aead", "cryptocore.kdf"]
 

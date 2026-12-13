@@ -6,3 +6,6 @@ dist/
 *.dec
 *.bin
 .idea/
+.coverage
+.coverage.*
+.venv/

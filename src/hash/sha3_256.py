@@ -1,3 +1,4 @@
+"""Потоковый SHA3-256 по FIPS 202."""
 
 RATE = 136        # байт сообщения на один блок (1600 - 2 * 256 бит)
 DIGEST_SIZE = 32  # размер хеша в байтах
@@ -74,7 +75,6 @@ class SHA3_256:
             return b"\x86"
         return b"\x06" + b"\x00" * (n - 2) + b"\x80"
 
-    # добавление части сообщения
     def update(self, data: bytes) -> None:
         data = self.buffer + data
         full = len(data) - len(data) % RATE
@@ -82,14 +82,12 @@ class SHA3_256:
             self.process_block(data[i:i + RATE])
         self.buffer = data[full:]
 
-    # итоговый хеш
     def digest(self) -> bytes:
         copy = SHA3_256()
         copy.state = list(self.state)
         copy.process_block(self.buffer + self.padding(len(self.buffer)))
         return b"".join(lane.to_bytes(8, "little") for lane in copy.state[:DIGEST_SIZE // 8])
 
-    # итоговый хеш как hex-строка в нижнем регистре
     def hexdigest(self) -> str:
         return self.digest().hex()
 

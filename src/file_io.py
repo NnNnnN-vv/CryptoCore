@@ -1,15 +1,15 @@
+"""Чтение и запись двоичных файлов и потоков."""
+
 import sys
 
 CHUNK_SIZE = 8192  # сколько байт читать файл при хешировании
 
 
-# чтение
 def read_file(path: str) -> bytes:
     with open(path, "rb") as f:
         return f.read()
 
 
-# запись в файл
 def write_file(path: str, *parts: bytes) -> None:
     with open(path, "wb") as f:
         for part in parts:
@@ -28,6 +28,9 @@ def split_iv(data: bytes, iv_size: int):
 
 
 def read_chunks(path: str, chunk_size: int = CHUNK_SIZE):
+    """Читать непустые порции из файла или стандартного ввода."""
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
     if path == "-":
         yield from iter(lambda: sys.stdin.buffer.read(chunk_size), b"")
         return

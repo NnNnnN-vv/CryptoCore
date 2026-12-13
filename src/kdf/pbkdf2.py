@@ -1,3 +1,5 @@
+"""PBKDF2 с HMAC-SHA256 и генерация случайной соли."""
+
 import copy
 
 from ..csprng import generate_random_bytes
@@ -11,8 +13,12 @@ SALT_SIZE = 16
 # функция HMAC-SHA256 с паролем в качестве ключа
 def _make_prf(password: bytes):
     mac = HMAC(password)
-    inner_base = mac._inner
-    outer_base = mac.hash_function(_xor_with(mac.key, OPAD))
+    try:
+        inner_base = mac._inner
+        outer_base = mac.hash_function(_xor_with(mac.key, OPAD))
+    finally:
+        if isinstance(mac.key, bytearray):
+            mac.key[:] = bytes(len(mac.key))
 
     # HMAC(P, data) из готовых состояний
     def prf(data: bytes) -> bytes:
@@ -33,18 +39,25 @@ def pbkdf2_hmac_sha256(password, salt: bytes, iterations: int, dklen: int) -> by
         raise ValueError("iterations must be at least 1")
     if dklen < 1 or dklen > (2 ** 32 - 1) * HASH_SIZE:
         raise ValueError("invalid derived key length")
-    prf = _make_prf(bytes(password))
-    derived = b""
-    for i in range(1, (dklen + HASH_SIZE - 1) // HASH_SIZE + 1):
-        u = prf(salt + i.to_bytes(4, "big"))
-        block = int.from_bytes(u, "big")
-        for _ in range(iterations - 1):
-            u = prf(u)
-            block ^= int.from_bytes(u, "big")
-        derived += block.to_bytes(HASH_SIZE, "big")
-    return derived[:dklen]
+    if not isinstance(password, (bytes, bytearray)):
+        password = bytes(password)
+    return _derive_blocks(_make_prf(password), salt, iterations, dklen, HASH_SIZE)
 
 
-# случайный salt
+def _derive_blocks(prf, salt: bytes, iterations: int, dklen: int, hash_size: int) -> bytes:
+    derived = bytearray()
+    try:
+        for i in range(1, (dklen + hash_size - 1) // hash_size + 1):
+            u = prf(salt + i.to_bytes(4, "big"))
+            block = int.from_bytes(u, "big")
+            for _ in range(iterations - 1):
+                u = prf(u)
+                block ^= int.from_bytes(u, "big")
+            derived.extend(block.to_bytes(hash_size, "big"))
+        return bytes(memoryview(derived)[:dklen])
+    finally:
+        derived[:] = bytes(len(derived))
+
+
 def generate_salt(size: int = SALT_SIZE) -> bytes:
     return generate_random_bytes(size)

@@ -1,3 +1,7 @@
+"""HMAC и сравнение тегов средствами стандартной библиотеки."""
+
+from hmac import compare_digest
+
 from ..hash import ALGORITHMS
 
 IPAD = 0x36
@@ -9,14 +13,9 @@ def _xor_with(key: bytes, pad_byte: int) -> bytes:
     return bytes(b ^ pad_byte for b in key)
 
 
-# сравнение
 def constant_time_equal(a: bytes, b: bytes) -> bool:
-    if len(a) != len(b):
-        return False
-    diff = 0
-    for x, y in zip(a, b):
-        diff |= x ^ y
-    return diff == 0
+    """Сравнить байтовые теги без раннего выхода по содержимому."""
+    return compare_digest(a, b)
 
 
 class HMAC:
@@ -29,22 +28,25 @@ class HMAC:
 
     # ключ: длинный хешируется, короткий дополняется нулями
     def _process_key(self, key: bytes) -> bytes:
+        mutable = isinstance(key, bytearray)
         if len(key) > self.block_size:
             key = self.hash_function(key).digest()
+        if mutable:
+            padded = bytearray(self.block_size)
+            padded[:len(key)] = key
+            return padded
         return key + b"\x00" * (self.block_size - len(key))
 
 
     def update(self, data: bytes) -> None:
         self._inner.update(data)
 
-    # итоговый MAC в байтах
     def digest(self) -> bytes:
         inner_hash = self._inner.digest()
         outer = self.hash_function(_xor_with(self.key, OPAD))
         outer.update(inner_hash)
         return outer.digest()
 
-    # итоговый MAC как hex-строка в нижнем регистре
     def hexdigest(self) -> str:
         return self.digest().hex()
 

@@ -1,6 +1,6 @@
 # CryptoCore
 
-Консольный инструмент для шифрования и расшифрования файлов алгоритмом AES-128 в режимах ECB, CBC, CFB, OFB, CTR и GCM, хеши SHA-256 и SHA3-256, коды аутентификации HMAC и AES-CMAC, получение ключей из паролей (PBKDF2).
+CryptoCore шифрует и расшифровывает файлы с помощью AES-128 в режимах ECB, CBC, CFB, OFB, CTR и GCM. Поддерживает SHA-256, SHA3-256, HMAC, AES-CMAC и получение ключей из паролей через PBKDF2.
 
 [Руководство пользователя](docs/USERGUIDE.md) · [API](docs/API.md) · [Разработка и тестирование](docs/DEVELOPMENT.md) · [История изменений](CHANGELOG.md)
 
@@ -201,7 +201,7 @@ cryptocore derive --password 'AnotherPassword' --iterations 500000 --length 16
 
 PBKDF2 выводит ключ заданной длины из пароля и соли. Разные соли дают разные ключи для одного пароля. Число итераций HMAC определяет стоимость перебора.
 
-**Иерархия ключей** (`src/kdf/hkdf.py`) — из одного мастер-ключа несколько разных ключей для разных целей:
+**Иерархия ключей** (`src/kdf/hkdf.py`) — получение отдельных ключей из мастер-ключа:
 
 ```python
 from cryptocore.kdf import derive_key
@@ -239,9 +239,9 @@ diff ciphertext.bin ciphertext_openssl.bin
 
 ### Совместимость с OpenSSL: CBC, CFB, OFB, CTR
 
-В этих режимах IV случайный, поэтому шифротексты двух запусков не совпадают. Каждый инструмент расшифровывает то, что зашифровал другой.
+В этих режимах IV случайный, поэтому шифротексты двух запусков не совпадают. Проверка идёт в обоих направлениях.
 
-**cryptocore → OpenSSL.** Файл шифруется `cryptocore`, затем делится на IV (первые 16 байт) и шифротекст, и шифротекст расшифровывается OpenSSL:
+**cryptocore → OpenSSL.** Отделите IV (первые 16 байт) от шифротекста и передайте обе части OpenSSL.
 
 ```bash
 for mode in cbc cfb ofb ctr; do
@@ -263,7 +263,7 @@ for mode in cbc cfb ofb ctr; do
 done
 ```
 
-В обоих случаях для каждого из четырёх режимов выводится строка с `OK`, а `diff` не показывает различий
+При совпадении файлов каждый режим выводит `OK`.
 ### NIST STS
 
 Скачать [NIST STS](https://csrc.nist.gov/projects/random-bit-generation/documentation-and-software), собрать `make`, затем:
@@ -274,7 +274,7 @@ cd путь/sts-2.1.2/sts-2.1.2
 printf '0\ndata/cryptocore.bin\n1\n0\n100\n1\n' | ./assess 1000000
 ```
 
-Результат — в `experiments/AlgorithmTesting/finalAnalysisReport.txt`. Тест пройден, если `p-value >= 0.01`. Процедура и результаты — в TESTING.md.
+Отчёт сохраняется в `experiments/AlgorithmTesting/finalAnalysisReport.txt`. [Процедура и результаты NIST STS](TESTING.md).
 
 ### Автоматические тесты
 
@@ -304,13 +304,11 @@ python tests/run_tests.py --coverage
 ├── tests/
 │   ├── run_tests.py
 │   ├── benchmark.py
-│   ├── test_aead.py
-│   ├── test_api.py
-│   ├── test_cryptocore.py
-│   ├── test_hash.py
-│   ├── test_kdf.py
-│   └── test_mac.py
+│   ├── unit/             # модульные тесты по алгоритмам
+│   ├── integration/      # CLI, файлы и внешние утилиты
+│   └── vectors/          # тесты с известным ответом
 ├── docs/                 # API, руководство пользователя и разработка
+│   └── examples/         # примеры работы с API
 ├── pyproject.toml        # сборка и зависимости
 └── README.md
 ```
